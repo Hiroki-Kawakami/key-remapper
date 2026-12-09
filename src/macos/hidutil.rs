@@ -13,8 +13,13 @@ pub fn set_mapping(location_id: u32, mapping: &[(u16, u16)]) -> Result<(), Strin
             )
         })
         .collect();
-    let matching =
-        format!("{{\"LocationID\":{location_id},\"PrimaryUsagePage\":1,\"PrimaryUsage\":6}}");
+    // Services may hold a LocationID with bit 31 set as a sign-extended negative value,
+    // while the IOHIDDevice reports it as unsigned.
+    let matching = format!(
+        "[{{\"LocationID\":{location_id},\"PrimaryUsagePage\":1,\"PrimaryUsage\":6}},\
+         {{\"LocationID\":{},\"PrimaryUsagePage\":1,\"PrimaryUsage\":6}}]",
+        location_id as i32
+    );
     let property = format!("{{\"UserKeyMapping\":[{}]}}", entries.join(","));
     let output = Command::new("/usr/bin/hidutil")
         .args(["property", "--matching", &matching, "--set", &property])

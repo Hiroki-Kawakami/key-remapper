@@ -9,16 +9,16 @@ enum State {
 }
 
 pub struct Tap {
-    key: u16,
-    hold: u16,
-    alone: u16,
+    key: u32,
+    hold: u32,
+    alone: u32,
     timeout: Duration,
     state: State,
 }
 
 impl Tap {
     /// `hold` を指定すると、`key` を押している間は `key` の代わりに `hold` を送る。
-    pub fn new(key: u16, hold: Option<u16>, alone: u16, timeout: Duration) -> Self {
+    pub fn new(key: u32, hold: Option<u32>, alone: u32, timeout: Duration) -> Self {
         Tap {
             key,
             hold: hold.unwrap_or(key),
@@ -66,15 +66,15 @@ impl Rule for Tap {
 mod tests {
     use super::*;
 
-    const KEY: u16 = 1;
-    const ALONE: u16 = 9;
-    const OTHER: u16 = 5;
+    const KEY: u32 = 1;
+    const ALONE: u32 = 9;
+    const OTHER: u32 = 5;
 
     fn rule() -> Tap {
         Tap::new(KEY, None, ALONE, Duration::from_millis(1000))
     }
 
-    const HOLD: u16 = 7;
+    const HOLD: u32 = 7;
 
     fn hold_rule() -> Tap {
         Tap::new(KEY, Some(HOLD), ALONE, Duration::from_millis(1000))

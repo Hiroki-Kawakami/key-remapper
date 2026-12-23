@@ -4,20 +4,20 @@ use std::time::Instant;
 use super::{Event, Rule};
 
 pub struct SimpleRemap {
-    map: HashMap<u16, u16>,
-    finals: HashSet<u16>,
+    map: HashMap<u32, u32>,
+    finals: HashSet<u32>,
 }
 
 impl SimpleRemap {
     /// `finals` に含まれる変換元キーは、変換後に後段のルールで変換しない。
-    pub fn new(pairs: &[(u16, u16)], finals: &[u16]) -> Self {
+    pub fn new(pairs: &[(u32, u32)], finals: &[u32]) -> Self {
         SimpleRemap {
             map: pairs.iter().copied().collect(),
             finals: finals.iter().copied().collect(),
         }
     }
 
-    fn convert(&self, key: u16) -> u16 {
+    fn convert(&self, key: u32) -> u32 {
         *self.map.get(&key).unwrap_or(&key)
     }
 }

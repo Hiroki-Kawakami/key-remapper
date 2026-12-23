@@ -72,7 +72,7 @@ fn send(events: &[Event]) {
                 Event::KeyUp(vk) => (vk, KEYEVENTF_KEYUP),
                 Event::Pointer => return None,
             };
-            let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) };
+            let scan = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX) };
             if scan & 0xFF00 == 0xE000 {
                 flags |= KEYEVENTF_EXTENDEDKEY;
             }
@@ -80,7 +80,7 @@ fn send(events: &[Event]) {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: VIRTUAL_KEY(vk),
+                        wVk: VIRTUAL_KEY(vk as u16),
                         wScan: scan as u16,
                         dwFlags: flags,
                         time: 0,
@@ -100,7 +100,7 @@ unsafe extern "system" fn keyboard_proc(ncode: i32, wparam: WPARAM, lparam: LPAR
     if ncode >= 0 {
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         if kb.dwExtraInfo != INJECTED {
-            let vk = kb.vkCode as u16;
+            let vk = kb.vkCode;
             let input = if matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP) {
                 Event::KeyUp(vk)
             } else {

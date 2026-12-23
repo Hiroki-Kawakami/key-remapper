@@ -1,8 +1,6 @@
-#[cfg(any(windows, test))]
 mod simple;
 mod tap;
 
-#[cfg(any(windows, test))]
 pub use simple::SimpleRemap;
 pub use tap::Tap;
 
@@ -10,8 +8,8 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    KeyDown(u16),
-    KeyUp(u16),
+    KeyDown(u32),
+    KeyUp(u32),
     Pointer,
 }
 

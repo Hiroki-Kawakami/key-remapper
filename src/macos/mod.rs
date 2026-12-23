@@ -1,28 +1,54 @@
+mod access;
+mod engine;
 mod event_tap;
+mod fn_keys;
 mod hid;
-mod hidutil;
 mod keys;
-mod signal;
+mod virtual_hid;
+mod watchdog;
 
-use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::process::Command;
+use std::time::Duration;
 
-use objc2_core_foundation::CFRunLoop;
+use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use serde::Deserialize;
+
+pub use access::request as request_access;
 
 use crate::config::{self, RemapEntry, TapEntry};
 use crate::rule::Pipeline;
+use engine::{DeviceMapping, Mappings};
+use watchdog::Watchdog;
+
+const TICK_SECONDS: f64 = 1.0;
+const WAITING_TICK_SECONDS: f64 = 0.1;
+const WATCHDOG_LIMIT: Duration = Duration::from_secs(5);
+
+unsafe extern "C" {
+    fn geteuid() -> u32;
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(default)]
+    keyboard_type: KeyboardType,
     #[serde(default)]
     remap: Vec<RemapEntry>,
     #[serde(default)]
     device: Vec<DeviceConfig>,
     #[serde(default)]
     tap: Vec<TapEntry>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum KeyboardType {
+    #[default]
+    Ansi = 40,
+    Iso = 41,
+    Jis = 42,
 }
 
 #[derive(Deserialize)]
@@ -34,14 +60,8 @@ struct DeviceConfig {
     remap: Vec<RemapEntry>,
 }
 
-struct DeviceMapping {
-    vendor_id: u32,
-    product_id: u32,
-    mapping: Vec<(u16, u16)>,
-}
-
-fn merge(global: &[(u16, u16)], device: &[(u16, u16)]) -> Vec<(u16, u16)> {
-    let mut merged: Vec<(u16, u16)> = global
+fn merge(global: &[(u32, u32)], device: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut merged: Vec<(u32, u32)> = global
         .iter()
         .copied()
         .filter(|(src, _)| !device.iter().any(|(s, _)| s == src))
@@ -52,6 +72,27 @@ fn merge(global: &[(u16, u16)], device: &[(u16, u16)]) -> Vec<(u16, u16)> {
 
 pub fn report_error(message: &str) {
     eprintln!("key-remapper: {message}");
+}
+
+/// 登録しておかないと、仮想キーボードの配列を尋ねるキーボード設定アシスタントが開く。
+fn register_keyboard_type(keyboard_type: KeyboardType) -> Result<(), String> {
+    let device = format!("{}-{}-0", virtual_hid::PRODUCT_ID, virtual_hid::VENDOR_ID);
+    let status = Command::new("/usr/bin/defaults")
+        .args([
+            "write",
+            "/Library/Preferences/com.apple.keyboardtype",
+            "keyboardtype",
+            "-dict-add",
+            &device,
+            "-int",
+            &(keyboard_type as i32).to_string(),
+        ])
+        .status()
+        .map_err(|e| format!("defaults: {e}"))?;
+    if !status.success() {
+        return Err(format!("defaults write com.apple.keyboardtype: {status}"));
+    }
+    Ok(())
 }
 
 pub fn run(path: &Path) -> Result<(), String> {
@@ -86,39 +127,29 @@ pub fn run(path: &Path) -> Result<(), String> {
             e.key
         ));
     }
-    let taps = config::tap_rules(&config.tap, keys::KEYCODES)?;
+    let taps = config::tap_rules(&config.tap, keys::HID_USAGES)?;
+    let taps = (!taps.is_empty()).then(|| Pipeline::new(taps));
 
-    let applied = Arc::new(Mutex::new(BTreeSet::new()));
-    signal::clear_mappings_on_exit(applied.clone());
-
-    if !taps.is_empty() {
-        event_tap::install(Pipeline::new(taps))?;
+    if unsafe { geteuid() } != 0 {
+        return Err("must run as root".into());
     }
+    access::wait()?;
+    if let Err(e) = register_keyboard_type(config.keyboard_type) {
+        report_error(&e);
+    }
+    let client = virtual_hid::Client::connect()?;
 
-    hid::watch_keyboards(Box::new(move |keyboard| {
-        eprintln!(
-            "key-remapper: keyboard attached: location_id={:#010x} vendor_id={:?} product_id={:?}",
-            keyboard.location_id, keyboard.vendor_id, keyboard.product_id
-        );
-        let mapping = devices
-            .iter()
-            .find(|d| {
-                keyboard.vendor_id == Some(d.vendor_id) && keyboard.product_id == Some(d.product_id)
-            })
-            .map_or(global.as_slice(), |d| d.mapping.as_slice());
-        if mapping.is_empty() {
-            return;
-        }
-        match hidutil::set_mapping(keyboard.location_id, mapping) {
-            Ok(()) => {
-                applied.lock().unwrap().insert(keyboard.location_id);
-            }
-            Err(e) => report_error(&e),
-        }
-    }));
-
-    CFRunLoop::run();
-    Ok(())
+    let watchdog = Watchdog::start(WATCHDOG_LIMIT);
+    engine::start(client, Mappings { global, devices }, taps);
+    loop {
+        watchdog.beat();
+        let interval = if engine::tick() {
+            WAITING_TICK_SECONDS
+        } else {
+            TICK_SECONDS
+        };
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, interval, false);
+    }
 }
 
 #[cfg(test)]
@@ -128,5 +159,13 @@ mod tests {
     #[test]
     fn device_mapping_overrides_global() {
         assert_eq!(merge(&[(1, 2), (3, 4)], &[(1, 5)]), [(3, 4), (1, 5)]);
+    }
+
+    #[test]
+    fn keyboard_type_defaults_to_ansi() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.keyboard_type as i32, 40);
+        let config: Config = toml::from_str("keyboard_type = \"jis\"").unwrap();
+        assert_eq!(config.keyboard_type as i32, 42);
     }
 }

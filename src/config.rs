@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 
 use crate::rule::{Rule, Tap};
 
-pub type KeyTable = [(&'static str, u16)];
+pub type KeyTable = [(&'static str, u32)];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +38,7 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
     toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-pub fn key(table: &KeyTable, name: &str) -> Result<u16, String> {
+pub fn key(table: &KeyTable, name: &str) -> Result<u32, String> {
     table
         .iter()
         .find(|(n, _)| *n == name)
@@ -46,7 +46,7 @@ pub fn key(table: &KeyTable, name: &str) -> Result<u16, String> {
         .ok_or_else(|| format!("unknown key name: {name}"))
 }
 
-pub fn remap_pairs(entries: &[RemapEntry], table: &KeyTable) -> Result<Vec<(u16, u16)>, String> {
+pub fn remap_pairs(entries: &[RemapEntry], table: &KeyTable) -> Result<Vec<(u32, u32)>, String> {
     entries
         .iter()
         .map(|e| Ok((key(table, &e.from)?, key(table, &e.to)?)))
@@ -54,7 +54,7 @@ pub fn remap_pairs(entries: &[RemapEntry], table: &KeyTable) -> Result<Vec<(u16,
 }
 
 #[cfg(any(windows, test))]
-pub fn final_keys(entries: &[RemapEntry], table: &KeyTable) -> Result<Vec<u16>, String> {
+pub fn final_keys(entries: &[RemapEntry], table: &KeyTable) -> Result<Vec<u32>, String> {
     entries
         .iter()
         .filter(|e| e.is_final)

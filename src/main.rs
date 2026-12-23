@@ -17,6 +17,14 @@ fn main() {
         platform::report_error("usage: key-remapper <config.toml>");
         std::process::exit(2);
     };
+    #[cfg(target_os = "macos")]
+    if path.as_os_str() == "--request-access" {
+        if let Err(e) = platform::request_access() {
+            platform::report_error(&e);
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(e) = platform::run(&path) {
         platform::report_error(&e);
         std::process::exit(1);
